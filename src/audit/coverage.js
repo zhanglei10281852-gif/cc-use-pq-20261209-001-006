@@ -189,6 +189,7 @@ export class Coverage {
         process: contract.process,
         phase: contract.phase,
         minimumEpisodes: contract.episodes,
+        minimum: contract.minimum,
         observedEpisodes: observed,
         verdict: mergeVerdicts([minimum, ...episodes.map(item => item.verdict)]),
         episodes,

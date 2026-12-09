@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { dirname, join } from 'node:path';
 import { readFile, readdir, symlink, writeFile } from 'node:fs/promises';
-import { cli, collect, compile, prepare, temporary } from '../scripts/rehearsal.js';
+import { cli, collect, compile, fixturePolicy, prepare, temporary } from '../scripts/rehearsal.js';
 import { analyze } from '../src/dossier/analyze.js';
 import { saveReport, readReport } from '../src/dossier/archive.js';
 import { assemble } from '../src/capture/assemble.js';
@@ -138,6 +138,44 @@ test('review reconstructs actual reasons and compares only compatible archived c
     await writeFile(changed.manifest, JSON.stringify(manifest));
     cli('analyze', changed.manifest, archive);
     assert.throws(() => cli('compare', archive, 'candidate', 'other-policy'), /不同规则/);
+  });
+});
+
+test('review reapplies revised rules to the same capture and every archive stays explainable', async () => {
+  await temporary(async root => {
+    compile(root);
+    const input = await prepare(root, 'candidate');
+    const archive = join(root, 'archive');
+    cli('analyze', input.manifest, archive);
+    const raised = await fixturePolicy();
+    raised.id = 'rehearsal-2027';
+    raised.stages[1].minimum = 2;
+    const policyPath = join(root, 'raised-policy.json');
+    await writeFile(policyPath, JSON.stringify(raised));
+    const review = cli('review', input.manifest, policyPath, archive, 'candidate-reviewed');
+    assert.equal(review.verdict, 'violation');
+    assert.equal(review.source, 'candidate');
+    assert.equal(review.created, true);
+    const retry = cli('review', input.manifest, policyPath, archive, 'candidate-reviewed');
+    assert.deepEqual(retry, { ...review, created: false });
+    const shown = cli('show', archive, 'candidate-reviewed');
+    assert.equal(shown.report.review.source, 'candidate');
+    assert.equal(shown.report.review.sourcePolicy.id, 'rehearsal-2026');
+    assert.equal(shown.report.policy.id, 'rehearsal-2027');
+    const seal = shown.report.stages.find(stage => stage.phase === 'seal');
+    assert.equal(seal.minimum, 2);
+    assert.deepEqual(seal.episodes[0].reasons, ['required-path-shortfall']);
+    const probe = seal.episodes[0].evidence.required[0];
+    const explained = cli('explain', input.manifest, archive, 'candidate-reviewed', String(probe.seq));
+    assert.equal(explained.reportDigest, shown.digest);
+    assert.equal(explained.events[0].attribution.symbols[0], 'provider_digest');
+    const original = cli('show', archive, 'candidate');
+    const first = original.report.stages[0].episodes[0].evidence.required[0];
+    assert.equal(cli('explain', input.manifest, archive, 'candidate', String(first.seq)).reportDigest, original.digest);
+    const forged = await collect(root, 'loss', 'candidate');
+    const bundle = cli('assemble', forged.session, join(root, 'forged-bundle'));
+    assert.throws(() => cli('review', bundle.manifest, policyPath, archive, 'forged-review'), /复审采集与基准归档不一致/);
+    assert.throws(() => cli('review', input.manifest, policyPath, join(root, 'empty'), 'nowhere'), /基准报告未归档/);
   });
 });
 

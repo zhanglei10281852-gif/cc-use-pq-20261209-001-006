@@ -1,4 +1,5 @@
 import { address, buildId, check, digest, fields, identifier, integer, list, unique } from '../contracts.js';
+import { AuditPolicy } from '../audit/policy.js';
 
 const verdicts = new Set(['pass', 'violation', 'incomplete']);
 const MAX_EVENTS = 75000;
@@ -85,10 +86,13 @@ function evidenceFields(value, stage, maxSeq) {
 }
 
 function stageRecord(row, maxSeq) {
-  fields(row, ['process', 'phase', 'minimumEpisodes', 'observedEpisodes', 'verdict', 'episodes', 'witnesses']);
+  fields(row, ['process', 'phase', 'minimumEpisodes', 'observedEpisodes', 'verdict', 'episodes', 'witnesses'], ['minimum']);
   identifier(row.process, '进程角色');
   identifier(row.phase, '业务阶段');
   integer(row.minimumEpisodes, '约定阶段数', 1, 10000);
+  if (row.minimum !== undefined) {
+    integer(row.minimum, '每次最低命中数', 1, 100000);
+  }
   verdict(row.verdict);
   const episodes = list(row.episodes, '阶段观察', item => evidenceFields(item, row, maxSeq), maxSeq);
   unique(episodes, item => item.instance + '/' + item.episode, '阶段编号');
@@ -105,8 +109,18 @@ function stageRecord(row, maxSeq) {
   return row;
 }
 
+function reviewBlock(row, policyIdentity) {
+  fields(row, ['source', 'sourceDigest', 'sourcePolicy', 'policy']);
+  identifier(row.source, '复审基准编号');
+  digest(row.sourceDigest);
+  fields(row.sourcePolicy, ['id', 'sha256']);
+  identifier(row.sourcePolicy.id, '复审基准规则编号');
+  digest(row.sourcePolicy.sha256);
+  check(new AuditPolicy(row.policy).identity().sha256 === policyIdentity.sha256, '复审规则与报告规则摘要不符');
+}
+
 export function validateReportShape(report) {
-  fields(report, ['schema', 'run', 'capture', 'images', 'policy', 'verdict', 'outsidePolicyProbes', 'lostRecords', 'stages']);
+  fields(report, ['schema', 'run', 'capture', 'images', 'policy', 'verdict', 'outsidePolicyProbes', 'lostRecords', 'stages'], ['review']);
   check(report.schema === 1, '归档报告版本无效');
   identifier(report.run, '演练编号');
   fields(report.capture, mandatoryTraceFields);
@@ -123,5 +137,8 @@ export function validateReportShape(report) {
   integer(report.lostRecords, '丢失记录数');
   const stages = list(report.stages, '归档阶段', row => stageRecord(row, maxSeq), 128, 1);
   unique(stages, row => row.process + '/' + row.phase, '覆盖阶段');
+  if (report.review !== undefined) {
+    reviewBlock(report.review, report.policy);
+  }
   return report;
 }

@@ -3,6 +3,7 @@ import { explain } from './dossier/explain.js';
 import { analyze } from './dossier/analyze.js';
 import { readReport, saveReport } from './dossier/archive.js';
 import { compareReports } from './dossier/compare.js';
+import { reviewCapture, reviewSummary } from './dossier/review.js';
 import { InputError } from './contracts.js';
 
 const USAGE = [
@@ -10,8 +11,10 @@ const USAGE = [
   'node src/cli.js assemble <执行标记清单> <材料输出目录>',
   'node src/cli.js explain <演练清单> <归档目录> <演练编号> <首序号> [末序号]',
   'node src/cli.js analyze <演练清单> <归档目录>',
+  'node src/cli.js review <演练清单> <规则文件> <归档目录> <复审编号>',
+  'node src/cli.js review --summary <归档目录> <基准编号> <规则文件>',
   'node src/cli.js show <归档目录> <演练编号>',
-  'node src/cli.js compare <归档目录> <基准编号> <候选编号>',
+  'node src/cli.js compare <归档目录> <基准编号> <候选编号> [复审编号]',
 ].join('\n');
 
 async function execute([command, ...args]) {
@@ -30,12 +33,20 @@ async function execute([command, ...args]) {
     const saved = await saveReport(args[1], report);
     return { ...saved, verdict: report.verdict };
   }
+  if (command === 'review' && args[0] === '--summary' && args.length === 4) {
+    return reviewSummary(args[1], args[2], args[3]);
+  }
+  if (command === 'review' && args.length === 4) {
+    return reviewCapture(args[0], args[1], args[2], args[3]);
+  }
   if (command === 'show' && args.length === 2) {
     return readReport(args[0], args[1]);
   }
-  if (command === 'compare' && args.length === 3) {
-    const [before, after] = await Promise.all([readReport(args[0], args[1]), readReport(args[0], args[2])]);
-    return compareReports(before, after);
+  if (command === 'compare' && (args.length === 3 || args.length === 4)) {
+    const [root, baseRun, candidateRun, reviewRun] = args;
+    const [before, after] = await Promise.all([readReport(root, baseRun), readReport(root, candidateRun)]);
+    const review = reviewRun === undefined ? undefined : await readReport(root, reviewRun);
+    return compareReports(before, after, review);
   }
   throw new InputError('命令或参数无效\n' + USAGE);
 }

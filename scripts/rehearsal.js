@@ -32,9 +32,14 @@ export function cli(...args) {
   return JSON.parse(run(process.execPath, ['src/cli.js', ...args], ROOT));
 }
 
-export async function collect(root, mode, runId = mode) {
-  const source = await mkdir(join(root, runId + '-markers'), { recursive: true });
-  const policy = JSON.parse(await readFile(join(SOURCE, 'policy.json'), 'utf8'));
+export async function fixturePolicy() {
+  return JSON.parse(await readFile(join(SOURCE, 'policy.json'), 'utf8'));
+}
+
+export async function collect(root, mode, runId = mode, policy) {
+  const source = join(root, runId + '-markers');
+  await mkdir(source, { recursive: true });
+  const rules = policy ?? await fixturePolicy();
   const images = [];
   for (const alias of ['legacy', 'candidate']) {
     const path = alias + '.so';
@@ -45,11 +50,11 @@ export async function collect(root, mode, runId = mode) {
   const markers = run(join(root, 'rehearsal'), [mode], root);
   await writeFile(join(source, 'markers.tsv'), markers);
   const session = join(source, 'session.json');
-  await writeFile(session, JSON.stringify({ schema: 1, run: runId, markers: 'markers.tsv', images, policy }));
+  await writeFile(session, JSON.stringify({ schema: 1, run: runId, markers: 'markers.tsv', images, policy: rules }));
   return { session, markers, source };
 }
 
-export async function prepare(root, mode, runId = mode) {
-  const input = await collect(root, mode, runId);
+export async function prepare(root, mode, runId = mode, policy) {
+  const input = await collect(root, mode, runId, policy);
   return { ...input, ...cli('assemble', input.session, join(root, runId + '-bundle')) };
 }
